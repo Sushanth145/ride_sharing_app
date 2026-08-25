@@ -1,0 +1,20 @@
+syntax = "proto3";
+option java_multiple_files = true;
+option java_package = "com.rideshare.proto";
+package rideshare;
+message IdRequest { string id = 1; }
+message RiderRequest { string name = 1; string email = 2; string phone = 3; }
+message RiderReply { string id = 1; string name = 2; string email = 3; }
+message DriverRequest { string name = 1; string license = 2; string vehicle = 3; }
+message DriverReply { string id = 1; string status = 2; }
+message AvailabilityRequest { string id = 1; bool available = 2; }
+message ReserveRequest { string driver_id = 1; }
+message ReserveReply { bool reserved = 1; }
+message PaymentRequest { string ride_id = 1; double amount = 2; }
+message PaymentReply { string id = 1; string status = 2; double amount = 3; }
+message RideRequest { string rider_id = 1; string driver_id = 2; double estimated_fare = 3; }
+message RideReply { string id = 1; string status = 2; string rider_id = 3; string driver_id = 4; double fare = 5; }
+service RiderRpc { rpc Create(RiderRequest) returns (RiderReply); rpc Get(IdRequest) returns (RiderReply); }
+service DriverRpc { rpc Create(DriverRequest) returns (DriverReply); rpc SetAvailability(AvailabilityRequest) returns (DriverReply); rpc Reserve(ReserveRequest) returns (ReserveReply); }
+service PaymentRpc { rpc Collect(PaymentRequest) returns (PaymentReply); }
+service RideRpc { rpc Create(RideRequest) returns (RideReply); rpc Complete(IdRequest) returns (RideReply); }

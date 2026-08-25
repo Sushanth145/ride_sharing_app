@@ -1,0 +1,258 @@
+# Ride-sharing Platform — Project Runbook
+
+## What this system does
+
+This is a runnable Spring Boot REST backend for a ride-sharing workflow. It supports rider and driver creation, driver availability and location updates, ride creation with idempotency, atomic driver assignment, ride start/cancel/complete, fare calculation, and payment retrieval.
+
+The active application is a modular monolith: it has separate controller, service, DTO, model, and exception layers, but runs as one Spring Boot process. Data is held in thread-safe stores and persisted locally in `data/rideshare-state.bin`, so riders, drivers, rides, payments, and idempotency keys survive a server restart.
+
+## Web UI
+
+The responsive RideFlow Operations Console is served by the same Spring Boot application; no separate frontend build or Node.js setup is required. After starting the application, open:
+
+    http://localhost:8080/
+
+Use it in this order: create a rider, create a driver, set their location, set the driver available, request a ride, assign the driver, start the ride, and complete it. The UI calls the documented REST API endpoints and shows a live request log.
+
+Dedicated role portals:
+
+    http://localhost:8080/rider.html
+    http://localhost:8080/driver.html
+
+Each portal supports account registration/login and the role-specific workflow. Rider accounts use role `RIDER`; driver accounts use role `DRIVER`.
+
+## Authentication
+
+Register an account:
+
+    curl.exe -X POST http://localhost:8080/api/v1/auth/register -H "Content-Type: application/json" -d "{\"name\":\"Asha\",\"email\":\"asha@example.com\",\"password\":\"change-me\",\"role\":\"RIDER\"}"
+
+Login:
+
+    curl.exe -X POST http://localhost:8080/api/v1/auth/login -H "Content-Type: application/json" -d "{\"email\":\"asha@example.com\",\"password\":\"change-me\"}"
+
+Passwords are BCrypt-hashed. Registration/login issue a signed bearer token valid for 24 hours. Change `rideshare.auth.secret` before production.
+
+## Distributed infrastructure and target microservices
+
+Start local dependencies:
+
+    docker compose -f infrastructure/docker-compose.yml up -d
+
+- PostgreSQL (`localhost:5432`) is the target authoritative store, with database-per-service ownership.
+- Redis (`localhost:6379`) supports caching, locks, availability, and Redis GEO driver matching.
+- Kafka (`localhost:9092`) supports `ride-created`, `driver-assigned`, `ride-completed`, and `payment-completed` events.
+- Zipkin (`http://localhost:9411`) is the distributed-tracing dashboard.
+
+The target independently deployable services are Auth, Rider, Driver, Ride, Matching, Payment, Notification, API Gateway, and Spring Boot Admin. `platform-proto/rideshare.proto` contains gRPC contracts for Rider, Driver, Ride, and Payment. Internal service calls use generated gRPC stubs; browser/mobile traffic enters through an API Gateway.
+
+The currently running app is still the modular-monolith workflow. The distributed infrastructure and gRPC contract are provisioned, but PostgreSQL, Redis, Kafka, Zipkin, and gRPC are not yet runtime adapters for the active ride flow. This is deliberate so the running application remains functional during extraction.
+
+## Requirements
+
+- Java 21
+- Maven 3.9+
+- curl (Windows includes curl.exe)
+
+## Start and stop
+
+From this folder run:
+
+    mvn -s maven-settings.xml spring-boot:run
+
+The server listens on http://localhost:8080.
+
+Stop it with Ctrl+C in the terminal running the command.
+
+## Monitoring — Spring Boot Admin by Codecentric
+
+Spring Boot Admin provides a browser dashboard for the application’s Actuator health, metrics, environment, logger levels, and thread dumps.
+
+Start the Admin server in its own terminal first:
+
+    mvn -s maven-settings.xml -f admin-server/pom.xml spring-boot:run
+
+Then start the ride-sharing application in a second terminal:
+
+    mvn -s maven-settings.xml spring-boot:run
+
+Open http://localhost:9090 in a browser. The application named `rideshare-platform` should register automatically. Select it to inspect Health, Metrics, Environment, Loggers, and Thread Dump. The Admin server uses port 9090; the ride service uses port 8080.
+
+Verify the exposed Actuator health endpoint directly:
+
+    curl.exe http://localhost:8080/actuator/health
+
+The current local setup intentionally has no authentication. Add Spring Security and protect both the Admin dashboard and Actuator endpoints before deploying outside local development.
+
+Run automated tests:
+
+    mvn -s maven-settings.xml test
+
+Custom application health check:
+
+    curl.exe http://localhost:8080/api/v1/health
+
+Expected response:
+
+    {"status":"UP","service":"ride-sharing-platform"}
+
+`http://localhost:8080/` serves the web UI. The standard Actuator health check is available at `http://localhost:8080/actuator/health`.
+
+## Main API operations
+
+All business endpoints begin with http://localhost:8080/api/v1.
+
+### Riders
+
+Create rider
+
+    curl.exe -X POST http://localhost:8080/api/v1/riders -H "Content-Type: application/json" -d "{\"name\":\"Asha\",\"email\":\"asha@example.com\",\"phone\":\"9999999999\"}"
+
+Get rider
+
+    curl.exe http://localhost:8080/api/v1/riders/<RIDER_ID>
+
+### Drivers
+
+Create driver. New drivers are OFFLINE by default.
+
+    curl.exe -X POST http://localhost:8080/api/v1/drivers -H "Content-Type: application/json" -d "{\"name\":\"Ravi\",\"licenseNumber\":\"DL-001\",\"vehicleNumber\":\"TS09AB1234\",\"rating\":4.8}"
+
+Get driver
+
+    curl.exe http://localhost:8080/api/v1/drivers/<DRIVER_ID>
+
+Update the driver's current location
+
+    curl.exe -X PUT http://localhost:8080/api/v1/drivers/<DRIVER_ID>/location -H "Content-Type: application/json" -d "{\"latitude\":17.3850,\"longitude\":78.4867}"
+
+Set driver AVAILABLE (the driver must be available before accepting a ride)
+
+    curl.exe -X PUT http://localhost:8080/api/v1/drivers/<DRIVER_ID>/status -H "Content-Type: application/json" -d "{\"status\":\"AVAILABLE\"}"
+
+Supported driver statuses: OFFLINE, AVAILABLE, BUSY.
+
+### Rides
+
+Create ride. Idempotency-Key is mandatory. Repeating the same request with the same key returns the original ride rather than creating a duplicate.
+
+    curl.exe -X POST http://localhost:8080/api/v1/rides -H "Content-Type: application/json" -H "Idempotency-Key: ride-request-001" -d "{\"riderId\":\"<RIDER_ID>\",\"pickup\":{\"latitude\":17.3850,\"longitude\":78.4867},\"drop\":{\"latitude\":17.4401,\"longitude\":78.3489}}"
+
+Get ride
+
+    curl.exe http://localhost:8080/api/v1/rides/<RIDE_ID>
+
+Get a rider's ride history
+
+    curl.exe "http://localhost:8080/api/v1/rides?riderId=<RIDER_ID>"
+
+Accept a ride. The service atomically changes the driver from AVAILABLE to BUSY, preventing concurrent duplicate assignment.
+
+    curl.exe -X POST http://localhost:8080/api/v1/rides/<RIDE_ID>/accept -H "Content-Type: application/json" -d "{\"driverId\":\"<DRIVER_ID>\"}"
+
+Start ride
+
+    curl.exe -X POST http://localhost:8080/api/v1/rides/<RIDE_ID>/start
+
+Complete ride. durationMinutes is used in the final fare.
+
+    curl.exe -X POST http://localhost:8080/api/v1/rides/<RIDE_ID>/complete -H "Content-Type: application/json" -d "{\"durationMinutes\":20}"
+
+Cancel a ride. Cancellation is allowed only while SEARCHING_DRIVER or DRIVER_ASSIGNED.
+
+    curl.exe -X POST http://localhost:8080/api/v1/rides/<RIDE_ID>/cancel
+
+Ride states: SEARCHING_DRIVER -> DRIVER_ASSIGNED -> RIDE_STARTED -> PAYMENT_PENDING -> COMPLETED. A ride can also become CANCELLED at permitted early stages.
+
+### Payments
+
+Payment is automatically created with SUCCESSFUL status when a ride is completed.
+
+    curl.exe http://localhost:8080/api/v1/payments/ride/<RIDE_ID>
+
+Fare formula:
+
+    50 base fare + (distance in km x 15) + (duration in minutes x 2)
+
+## Source layout and responsibilities
+
+src/main/java/com/example/demo/DemoApplication.java
+    Spring Boot entry point; starts the application.
+
+src/main/resources/static/
+    index.html                 The RideFlow browser UI.
+    app.css                    Responsive UI styling.
+    app.js                     Browser-side API calls and interaction state.
+    rider.html, rider.js       Rider account, profile, and ride-request portal.
+    driver.html, driver.js     Driver account, profile, location, and availability portal.
+
+controller/
+    AuthController.java        Account registration and login endpoints.
+    RiderController.java       HTTP endpoints for creating/retrieving riders.
+    DriverController.java      HTTP endpoints for drivers, location, and status.
+    RideController.java        HTTP endpoints for the ride lifecycle and history.
+    PaymentController.java     HTTP endpoint to retrieve payment by ride.
+    HealthController.java      Root health endpoint.
+
+dto/
+    RiderRequest.java          Input body for rider creation.
+    DriverRequest.java         Input body for driver creation.
+    LocationRequest.java       Latitude/longitude input body.
+    StatusRequest.java         Driver status input body.
+    CreateRideRequest.java     Rider ID plus pickup/drop locations.
+    AcceptRideRequest.java     Driver ID used to accept a ride.
+    CompleteRideRequest.java   Journey duration for final fare calculation.
+
+model/
+    Rider.java, Driver.java, Ride.java, Payment.java
+        Immutable domain records returned by the API.
+    Location.java
+        Validates latitude/longitude and calculates great-circle distance.
+    DriverStatus.java, RideStatus.java, PaymentStatus.java
+        State enums for the domain lifecycle.
+    Account.java, UserRole.java
+        Persisted account and rider/driver role models.
+
+service/
+    RiderService.java, DriverService.java, RideService.java, PaymentService.java
+        Interfaces that define each business capability (dependency inversion).
+    InMemoryRiderService.java
+        Thread-safe in-memory rider store.
+    InMemoryDriverService.java
+        Thread-safe driver store; reserve() provides atomic AVAILABLE -> BUSY assignment.
+    InMemoryRideService.java
+        Owns lifecycle validation, idempotency, fare/payment orchestration, and cancellation.
+    InMemoryPaymentService.java
+        Thread-safe payment store and idempotent collection by ride ID.
+    FileStateStore.java
+        Local development persistence adapter. Writes the complete application state safely to `data/rideshare-state.bin` after mutations.
+    AuthService.java, DefaultAuthService.java
+        Account registration/login and BCrypt password hashing.
+    TokenService.java
+        Signed bearer-token creation and validation.
+    FareCalculator.java
+        Fare calculation abstraction.
+    StandardFareCalculator.java
+        Default implementation of the fare formula.
+
+exception/
+    ApiException.java          Domain exception carrying an HTTP status.
+    ApiExceptionHandler.java   Converts domain/validation errors to JSON HTTP responses.
+
+src/test/java/
+    DemoApplicationTests.java          Verifies Spring starts successfully.
+    service/StandardFareCalculatorTest.java  Verifies fare calculation behavior.
+
+platform-proto/
+    Shared protobuf/gRPC contract scaffold for the future microservice split. It is not used by the active monolith build.
+
+admin-server/
+    Standalone Codecentric Spring Boot Admin server. `AdminServerApplication.java` enables its dashboard; application.properties configures port 9090.
+
+## Design notes
+
+- Controllers contain HTTP concerns only; services contain business rules.
+- Interfaces let in-memory implementations be replaced with PostgreSQL/Redis/Kafka adapters later.
+- Java records keep DTO/model data immutable.
+- ConcurrentHashMap compute operations protect driver allocation and idempotent request handling in this single-process version.
+- Production adapters for PostgreSQL, Redis GEO, Kafka events, tracing, API Gateway routing, and independently deployable gRPC services are the next extraction stage; the required local infrastructure and shared contract scaffold are present.

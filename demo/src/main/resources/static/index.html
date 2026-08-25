@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RideFlow | Operations Console</title><link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header><a class="brand" href="/"><span>R</span> RideFlow</a><nav><a href="rider.html">Rider portal</a><a href="driver.html">Driver portal</a></nav><div class="live"><i></i> API connected <small id="api-status">checking…</small></div></header>
+  <main>
+    <section class="hero"><p class="eyebrow">OPERATIONS CONSOLE</p><h1>Run every ride from one clear workspace.</h1><p>Create people, prepare a driver, then manage the trip through to payment. Use the dedicated Rider and Driver portals for role-specific journeys.</p></section>
+    <section class="metrics"><article><b id="rider-count">0</b><span>Riders created</span></article><article><b id="driver-count">0</b><span>Drivers created</span></article><article><b id="ride-count">0</b><span>Rides created</span></article><article><b id="current-status">—</b><span>Current ride</span></article></section>
+    <section class="workspace">
+      <div class="panel"><div class="panel-title"><p>01 / RIDER</p><h2>Create rider</h2></div><form id="rider-form"><label>Name<input name="name" placeholder="Asha Sharma" required></label><label>Email<input name="email" type="email" placeholder="asha@example.com" required></label><label>Phone<input name="phone" placeholder="9999999999"></label><button>Create rider</button></form><div class="result" id="rider-result">No rider selected</div></div>
+      <div class="panel"><div class="panel-title"><p>02 / DRIVER</p><h2>Prepare driver</h2></div><form id="driver-form"><label>Name<input name="name" placeholder="Ravi Kumar" required></label><label>License<input name="licenseNumber" placeholder="DL-001" required></label><label>Vehicle<input name="vehicleNumber" placeholder="TS09AB1234"></label><label>Rating<input name="rating" type="number" min="1" max="5" step=".1" value="4.8"></label><button>Create driver</button></form><div class="inline"><button class="outline" id="location-btn" type="button">Set Hyderabad location</button><button class="outline" id="available-btn" type="button">Set available</button></div><div class="result" id="driver-result">No driver selected</div></div>
+      <div class="panel wide"><div class="panel-title"><p>03 / RIDE</p><h2>Request & manage ride</h2></div><form id="ride-form" class="ride-form"><label>Pickup latitude<input name="pickupLat" type="number" step="any" value="17.3850" required></label><label>Pickup longitude<input name="pickupLng" type="number" step="any" value="78.4867" required></label><label>Drop latitude<input name="dropLat" type="number" step="any" value="17.4401" required></label><label>Drop longitude<input name="dropLng" type="number" step="any" value="78.3489" required></label><button>Request ride</button></form><div class="ride-actions"><button class="outline" id="accept-btn" type="button">Assign selected driver</button><button class="outline" id="start-btn" type="button">Start ride</button><button class="outline" id="complete-btn" type="button">Complete (20 min)</button><button class="danger" id="cancel-btn" type="button">Cancel ride</button></div><div class="ride-card" id="ride-result"><strong>No active ride</strong><span>Create a rider and driver first.</span></div></div>
+    </section>
+    <section class="activity"><div><p class="eyebrow">LIVE ACTIVITY</p><h2>Request log</h2></div><ol id="log"><li>Waiting for your first action.</li></ol></section>
+  </main><script src="app.js"></script>
+</body></html>
